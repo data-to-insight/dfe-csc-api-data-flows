@@ -1,251 +1,488 @@
-# CSC API Sender Script - User Guide
+# CSC API Sender Script User Guide
 
-_script : api_payload_sender.ps1 (v0.4.2)_
+_Script: api_payload_sender.ps1 (v0.5.2)_
 
-This guide attempts to explain what the script does, how to run it safely, and how to choose options for test and live-like runs. Written for colleagues|pilot teams.
----
-
-## Quick script overview
-
-- Reads prebuilt JSON payloads from SQL Server table `ssd_api_data_staging_anon` by default
-- Sends records to DfE CSC API endpoint batched as per DfE spec
-- Supports full payload mode and deltas mode(this in progress)
-- Record server response back to staging table for auditing etc
-- Provide hard coded test record option that avoids any database read
-- Offers a dry run mode that skips any network calls
-- Can run with LA HTTP proxy
-- Handles Windows authentication to SQL or SQL Login authentication
-- Output brief performance and diagnostics summary
+This guide explains what the API sender does, how to configure it safely, and how to run it in both testing and live operational scenarios.
 
 ---
 
-## Safety features
+## Overview
 
-- Default table points at `ssd_api_data_staging_anon` which must contain only safe fake data
-- Dry run mode available using `-InternalTest`
-- Hard coded test record available using `-UseTestRecord`
-- Batches and timeouts are controlled to reduce accidental load
-- HTTP diagnostics printed on error, including non HTTP failures such as DNS and TLS
-- Copy paste diagnostics section to share with d2i
+The API sender:
+
+- Reads pre-generated JSON payloads from a SQL Server staging table
+- Authenticates against the DfE OAuth service
+- Sends batches of records to the Children’s Social Care API
+- Supports both full and delta payload submission modes
+- Supports Windows Authentication and SQL Authentication
+- Supports authenticated Local Authority HTTP proxies
+- Records API responses back into the staging table
+- Provides safe testing and dry-run modes
+- Produces diagnostic and performance output
+
+---
+
+## Key Safety Features
+
+Several safeguards are enabled by default:
+
+### Hard-Coded Test Record
+
+The script defaults to using a synthetic child record rather than reading from SQL Server.
+
+This prevents accidental submission of real data during initial testing.
+
+```powershell
+-UseTestRecord
+```
+
+To process actual records from the staging table:
+
+```powershell
+-UseTestRecord:$false
+```
+
+### Internal Test Mode
+
+Internal test mode performs all local processing but skips outbound API calls.
+
+```powershell
+-InternalTest
+```
+
+This is useful when validating:
+
+- SQL connectivity
+- Payload generation
+- Delta calculation
+- Proxy configuration
+- General configuration
+
+without sending any data externally.
+
+### Placeholder Validation
+
+The script validates that OAuth and API configuration values have been replaced before attempting authentication.
+
+### FullLanguage Validation
+
+The script checks that PowerShell is running in FullLanguage mode and stops if constrained by:
+
+- AppLocker
+- WDAC
+- Device Guard
+- Endpoint restrictions
 
 ---
 
 ## Prerequisites
 
-- Windows PowerShell 5.1 or PowerShell 7
-- Network route to API endpoint
-- TLS 1.2 enabled on host
-- SQL Server connectivity to SSD schema/db
-- If using SQL authentication, `DB_USER` and `DB_PASSWORD` environment variables or pass `-DbUser` and `-DbPassword`
+Minimum requirements:
+
+- PowerShell 5.1 or later
+- SQL Server network connectivity
+- DfE API credentials
+- TLS 1.2 support
+- FullLanguage PowerShell mode
+
+For SQL Authentication:
+
+- DB_USER environment variable
+- DB_PASSWORD environment variable
+
+or explicit script parameters.
 
 ---
 
-## Key parameters and defaults
+## Runtime Modes
 
-Unless you pass a parameter on command line, script uses safer defaults. The script also sets default values programmatically when parameter is not supplied.
+### Full Mode
 
-- `-Phase`  
-  `full` or `deltas`  
-  Default `full`
+Uses:
 
-- `-BatchSize`  
-  Max records per POST  
-  Default `100`
+```text
+json_payload
+```
 
-- `-ApiTimeout`  
-  Per request timeout in seconds  
-  Default `30`
+column contents.
 
-- `-UseTestRecord`  
-  Uses built in fake|hard coded payload and skips db read  
-  Default off
+Command:
 
-- `-InternalTest`  
-  Simulates send and does not call API  
-  Default off
+```powershell
+-Phase full
+```
 
-- `-UseIntegratedSecurityDbConnection`  
-  Windows authentication to SQL when present. If not passed, the script enables this by default  
-  Default on
-
-- `-DbUser`, `-DbPassword`  
-  Only used when `-UseIntegratedSecurityDbConnection:$false`
-
-- `-Proxy`, `-ProxyUseDefaultCredentials`, `-ProxyCredential`  
-  Optional HTTP proxy. If you supply credentials you must also supply proxy URI
-
-The script applies proxy defaults to all `Invoke-WebRequest` and `Invoke-RestMethod` calls using `$PSDefaultParameterValues`. If you do not pass proxy settings then no proxy is used.
+This submits complete payloads.
 
 ---
 
-## Data sources and tables
+### Delta Mode
 
-- Default table is `ssd_api_data_staging_anon`
-- Production table is `ssd_api_data_staging`
-- Switch between them by changing the variable in script configuration section
+Uses:
 
-Only `ssd_api_data_staging_anon` should be used during client testing until sign off. It must contain no live data.
+```text
+partial_json_payload
+```
+
+column contents.
+
+Command:
+
+```powershell
+-Phase deltas
+```
+
+Before sending, the script:
+
+1. Compares current and previous payloads.
+2. Generates minimal delta payloads.
+3. Stores generated deltas in partial_json_payload.
+4. Sends only changed information.
 
 ---
 
-## Modes of operation
+## Database Authentication
 
-### Full payload mode
-Sends payload from `json_payload` column
+### Windows Authentication (Default)
 
-### Deltas mode
-Generate and sends minimal changes based on `partial_json_payload` and previous payload state
+```powershell
+-UseIntegratedSecurityDbConnection
+```
 
-### Hard coded test record
-Send a single safe record created in script function `Get-HardcodedTestRecord`
+Uses the current Windows account.
 
-### Dry run
-Skips all outbound web calls. Useful to check database reads and batching logic
+No SQL username or password is required.
 
 ---
 
-## Typical run scenarios
+### SQL Authentication
 
-### 1) Default run with Windows auth to SQL and no proxy
-Reads from `ssd_api_data_staging_anon`, sends full(non-delta) payloads, batch size 100
 ```powershell
-.\api_payload_sender.ps1
+-UseIntegratedSecurityDbConnection:$false
+-DbUser my_user
+-DbPassword my_password
 ```
 
-### 2) Explicit Windows auth to SQL and full mode
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\api_payload_sender.ps1 `
-  -Phase full `
-  -BatchSize 100 `
-  -ApiTimeout 30 `
-  -UseIntegratedSecurityDbConnection `
-  -ProxyUseDefaultCredentials:$false
-```
+Credential lookup order:
 
-### 3) Deltas mode from _anon table
-```powershell
-.\api_payload_sender.ps1 -Phase deltas
-```
+1. Explicit command-line parameters
+2. Local script overrides
+3. Environment variables
 
-### 4) Hard-coded fake test record sent to API
-No database read(s). Useful for connectivity checks
-```powershell
-.\api_payload_sender.ps1 -UseTestRecord
-```
+Example:
 
-### 5) Dry run with real DB records
-No API calls made
 ```powershell
-.\api_payload_sender.ps1 -InternalTest
-```
-
-### 6) SQL authentication to DB
-Provide credentials or rely on environment variables
-```powershell
-# using explicit parameters
-.\api_payload_sender.ps1 -UseIntegratedSecurityDbConnection:$false -DbUser my_user -DbPassword 'P@ssw0rd!'
-
-# or using environment variables set beforehand
-$env:DB_USER = 'my_user'
-$env:DB_PASSWORD = 'P@ssw0rd!'
-.\api_payload_sender.ps1 -UseIntegratedSecurityDbConnection:$false
-```
-
-### 7) Proxy with default user credentials
-```powershell
-.\api_payload_sender.ps1 -Proxy 'http://proxy.example.local:8080' -ProxyUseDefaultCredentials
-```
-
-### 8) Proxy with explicit credentials
-```powershell
-$cred = Get-Credential   # supply proxy user and password
-.\api_payload_sender.ps1 -Proxy 'http://proxy.example.local:8080' -ProxyCredential $cred
+$env:DB_USER = "svc_csc"
+$env:DB_PASSWORD = "password"
 ```
 
 ---
 
-## How the script chooses defaults
+## Proxy Support
 
-The script uses `PSBoundParameters` to detect when parameter was passed. If parameter is omitted, helper logic sets safe default. E.g.s:
+Many Local Authorities require outbound internet traffic through an authenticated proxy.
 
-- If `UseIntegratedSecurityDbConnection` not passed, set to `$true`
-- If `ProxyUseDefaultCredentials` not passed and `Proxy` is not given, proxy is not used
-- If `ProxyCredential` supplied without `Proxy`, token calls would fail. script validates this and stops with message
+### Use Existing Proxy
 
----
-
-## Database connection behaviour
-
-The script builds the SQL connection string with `SqlConnectionStringBuilder`:
-
-- Windows authentication: `Integrated Security=True`, `Encrypt=True`, `TrustServerCertificate=True`
-- SQL authentication: `Integrated Security=False`, sets `User ID` and `Password`, `Encrypt=True`, `TrustServerCertificate=True` by default
-- If you use a certificate signed by a trusted CA you can set `TrustServerCertificate=False` in the configuration section
-
-If you see trust failures when using SQL authentication, either install the trusted root CA or temporarily use `TrustServerCertificate=True` as documented above.
-
----
-
-## Proxy behaviour
-
-When `-Proxy` given the script writes to `$PSDefaultParameterValues` so that all web requests use the same proxy. If you pass `-ProxyUseDefaultCredentials` it will use the account running the script. If you pass `-ProxyCredential` you must also pass `-Proxy`.
-
-If you do not pass any proxy options there is no proxy involvement.
-
----
-
-## Understanding the output
-
-- Start and end banners show timestamps and version
-- Endpoint line confirms which API URL was used
-- Records count shows how many items will be sent
-- For each batch the script prints the batch number
-- On success the API returns a list of `yyyy-MM-dd_HH:mm:ss.ff_<uuid>.json` tokens which are then recorded in the database
-- A performance summary shows total script time and cumulative database write time
-- On errors a copy friendly diagnostics block appears
-
----
-
-## Common errors and hints
-
-- `oauth fail: invalid_client`  
-  Check client id and secret and scope values
-
-- `401` token errors during send  
-  Token maybe expired. Script gets fresh token on start. Check clock skew on host
-
-- `403` or `404` on send  
-  Wrong API scope or endpoint. Confirm base URL and path contain the LA code
-
-- `407 Proxy Authentication Required`  
-  Supply `-Proxy` and either `-ProxyUseDefaultCredentials` or `-ProxyCredential`
-
-- SQL login trust failure  
-  Use `Encrypt=True` and either install trusted CA or set `TrustServerCertificate=True` as described
-
----
-
-## Switching between anon and live tables
-
-Change this line in configuration section
 ```powershell
-$api_data_staging_table = "ssd_api_data_staging_anon"   # test table with fake data
-# $api_data_staging_table = "ssd_api_data_staging"      # live table enabled only after sign off
+-Proxy "http://proxy.myla.gov.uk:8080"
 ```
 
-Ensure governance sign off before switching to the live table.
+---
+
+### Use Windows Credentials
+
+```powershell
+-Proxy "http://proxy.myla.gov.uk:8080"
+-ProxyUseDefaultCredentials
+```
 
 ---
 
-## Versioning and change control
+### Use Explicit Credentials
 
-- Version ref shown at start, e.g. `v0.4.2`
-- Keep this guide alongside the script in source control
-- Update the scenarios and defaults here when you change script behaviour
+```powershell
+$cred = Get-Credential
+
+.\api_payload_sender.ps1 `
+    -Proxy "http://proxy.myla.gov.uk:8080" `
+    -ProxyCredential $cred
+```
+
+If a proxy is supplied but no authentication method is specified, the script automatically defaults to using Windows credentials.
 
 ---
 
-## Contact and support
+## Staging Tables
 
-- Pls include copy block from the end of script when raising issues
-- Provide exact command line used and any proxy or DB mode used
+### Test Table
+
+```text
+ssd_api_data_staging_test
+```
+
+Default non-live staging table.
+
+Only test or synthetic data should be stored here.
+
+---
+
+### Live Table
+
+```text
+ssd_api_data_staging
+```
+
+Production operational table.
+
+Only switch to this table after successful testing and local sign-off.
+
+---
+
+### Legacy Table Name
+
+Some earlier documentation references:
+
+```text
+ssd_api_data_staging_anon
+```
+
+Current releases use:
+
+```text
+ssd_api_data_staging_test
+```
+
+instead.
+
+---
+
+## Expected Staging Table Columns
+
+Required fields include:
+
+```text
+person_id
+json_payload
+previous_json_payload
+partial_json_payload
+current_hash
+previous_hash
+row_state
+submission_status
+api_response
+submission_timestamp
+```
+
+---
+
+## Submission Statuses
+
+The script processes records with:
+
+```text
+pending
+error
+```
+
+After successful submission:
+
+```text
+submission_status = sent
+```
+
+The script also updates:
+
+```text
+api_response
+submission_timestamp
+previous_hash
+previous_json_payload
+row_state
+```
+
+---
+
+## Batch Processing
+
+Default settings:
+
+```powershell
+-BatchSize 100
+-ApiTimeout 20
+```
+
+Valid ranges:
+
+| Setting | Range |
+|----------|----------|
+| BatchSize | 1-100 |
+| ApiTimeout | 5-60 seconds |
+
+The sender implements:
+
+- exponential backoff
+- retry handling
+- Retry-After support
+- submission pacing
+- batch processing
+
+---
+
+## Typical Usage Examples
+
+### Validate configuration only
+
+```powershell
+.\api_payload_sender.ps1 `
+    -UseTestRecord `
+    -InternalTest
+```
+
+---
+
+### Test API connectivity
+
+```powershell
+.\api_payload_sender.ps1 `
+    -UseTestRecord `
+    -Phase full
+```
+
+---
+
+### Send full payloads from SQL
+
+```powershell
+.\api_payload_sender.ps1 `
+    -Phase full `
+    -UseTestRecord:$false `
+    -UseIntegratedSecurityDbConnection
+```
+
+---
+
+### Send delta payloads
+
+```powershell
+.\api_payload_sender.ps1 `
+    -Phase deltas `
+    -UseTestRecord:$false
+```
+
+---
+
+### SQL Authentication
+
+```powershell
+.\api_payload_sender.ps1 `
+    -Phase full `
+    -UseTestRecord:$false `
+    -UseIntegratedSecurityDbConnection:$false `
+    -DbUser my_user `
+    -DbPassword my_password
+```
+
+---
+
+## Common Errors
+
+### oauth fail
+
+Check:
+
+- client_id
+- client_secret
+- scope
+- token_endpoint
+
+---
+
+### PowerShell Language Mode Error
+
+The script requires:
+
+```text
+FullLanguage
+```
+
+PowerShell mode.
+
+If restricted, contact your IT/security team.
+
+---
+
+### 401 Errors
+
+Usually indicate:
+
+- invalid token
+- expired credentials
+- incorrect OAuth configuration
+
+---
+
+### 403 Errors
+
+Usually indicate:
+
+- endpoint mismatch
+- permission issues
+- proxy or gateway restrictions
+
+---
+
+### 407 Proxy Authentication Required
+
+Specify:
+
+```powershell
+-ProxyUseDefaultCredentials
+```
+
+or
+
+```powershell
+-ProxyCredential
+```
+
+---
+
+### SQL Authentication Failures
+
+Check:
+
+- DB_USER
+- DB_PASSWORD
+- SQL login permissions
+- firewall connectivity
+
+---
+
+## Performance Output
+
+The script displays:
+
+- Start timestamp
+- End timestamp
+- Batch progress
+- Record count
+- API response diagnostics
+- Partial payload generation time
+- Database write time
+- Total execution time
+
+---
+
+## Support Requests
+
+When raising issues include:
+
+- Script version
+- Command used
+- Authentication method
+- Proxy method
+- Error messages
+- Relevant diagnostic output
+
+This significantly reduces investigation time.

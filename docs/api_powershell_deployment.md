@@ -1,139 +1,363 @@
 # API PowerShell Deployment
 
-This guide covers running the **PowerShell-driven** flow used in early pilot and Phase 1 testing. It remains a valid option for environments without managed Python, and aligns with the same staging table and expected API behaviours.
+This guide describes how to deploy, operate, schedule and support the PowerShell implementation of the Children’s Social Care API sender.
 
-> The **Python** implementation is the strategic path for everyone heading to Phase 2 (deltas/partials). Use this page if you need a lightweight operational path or cannot initially/yet deploy Python.
+Configuration guidance is covered separately in:
 
-_Note: We believe that access to MS Powershell within LA's is more commonplace, than other scripting options. Thus we have assumed compatibility for at least this until such point that the pilot/early adopter group are able to contribute to the project understanding regarding local restrictions. However, the level of data manipulation needed to achieve the sending of data deltas required in Phase 2, we believe will require a shift to processes run using Python, not Powershell._
+- API Configuration
 
-_The exploratory nature of this pilot, equates to some as-yet-unknowns to both the anticipated tech stack and implementation requirements. D2I have developed towards a Python driven solution that can function across both Phase 1 and Phase 2. Previous development has enabled a Powershell version that we can test with LA's locally whilst the technical questions around deploying Python are reviewed by IT/infrastructure services/compliance_
-
-
-> Note: As the project remains in pilot/alpha stage(s), there may have been changes in released/current code that differs from or is not reflected in some parts of the documentation detail. Colleague observations and feedback welcomed towards improving this for everyone.  
+This document focuses on operational deployment within Local Authority environments.
 
 ---
 
-## Log SSD/API support tickets  
+# PowerShell Deployment Status
 
- - **Phase1 & Phase 2 LAs/deployment teams should [Log deployment bugs, required changes or running issues via](https://github.com/data-to-insight/dfe-csc-api-data-flows/issues) - the basic/free Github account may be required for this**  
- 
- - **LA colleagues are also encouraged to send the project your [general feedback, or your deployment requirements](https://forms.gle/rHTs5qJn8t6h6tQF8)**  
+The PowerShell sender remains a fully supported implementation and can operate in both:
 
----
+- Full payload mode
+- Delta payload mode
 
-## Prerequisites
+Current functionality includes:
 
-- **PowerShell 5.1+**
-- **SqlServer** module:  
-  ```powershell
-  Install-Module -Name SqlServer -AllowClobber -Scope CurrentUser
-  ```
-- Network access to reporting DB and outbound to DfE token/API endpoints
-- DfE credentials see [API Configuration](https://data-to-insight.github.io/dfe-csc-api-data-flows/api_config/)
+- OAuth authentication
+- Windows Authentication to SQL Server
+- SQL Authentication to SQL Server
+- Authenticated proxy support
+- Delta payload generation
+- Retry and backoff handling
+- Batch processing
+- Internal testing modes
 
----
-
-## Obtain Scripts
-
-From the project release bundle (`release.zip`) or repo `scripts/` (if provided). Example filenames:
-
-- `api_payload_sender.ps1` *(testing-mode friendly)*
-- `ssd_json_payload-sql-server-agent_vX.Y.Z.ps1` *(production‑leaning)*
-
-> Filenames may vary slightly during the pilot – follow the same variable names and flags described below.
+Implementation details may continue to evolve during the pilot programme.
 
 ---
 
-## Configure
+# Support and Feedback
 
-Open the script and set variables (or pass as parameters):
+## Log Deployment Issues
+
+Deployment issues, defects and enhancement requests should be logged via:
+
+https://github.com/data-to-insight/dfe-csc-api-data-flows/issues
+
+A free GitHub account may be required.
+
+## General Feedback
+
+Deployment feedback and local infrastructure requirements can be submitted via:
+
+https://forms.gle/rHTs5qJn8t6h6tQF8
+
+---
+
+# Prerequisites
+
+Minimum requirements:
+
+- Windows PowerShell 5.1 or later
+- Access to SSD reporting database
+- Network access to DfE OAuth endpoint
+- Network access to DfE API endpoint
+- FullLanguage PowerShell mode
+- DfE API credentials
+
+Some environments may also require:
 
 ```powershell
-$testingMode   = $true        # true = simulate/no external send
-$server        = "ESLLREPORTS00X"
-# etc...
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 ```
-See the remaining needed var config and flag sematics on [API Configuration](https://data-to-insight.github.io/dfe-csc-api-data-flows/api_config/)
+
+before running the script.
 
 ---
 
-## First-Time Test Run
+# Obtain the Script
 
-Run from an elevated PowerShell prompt in a working directory with write permissions:
+Download the latest release bundle from the project repository or approved release location.
+
+The primary sender script is:
+
+```text
+api_payload_sender.ps1
+```
+
+Check the script version banner at startup:
+
+```text
+CSC API staging build: v0.5.2
+```
+
+Support requests should include the version being used.
+
+---
+
+# Recommended Deployment Process
+
+## Stage 1 – Configuration Validation
+
+Configure:
+
+- DfE API credentials
+- Local Authority code
+- SQL Server connectivity
+- Proxy settings (if required)
+
+Run:
 
 ```powershell
+.\api_payload_sender.ps1 `
+    -UseTestRecord `
+    -InternalTest
+```
+
+This validates configuration without sending data externally.
+
+---
+
+## Stage 2 – Connectivity Validation
+
+Run:
+
+```powershell
+.\api_payload_sender.ps1 `
+    -UseTestRecord
+```
+
+This submits a synthetic record and validates:
+
+- OAuth authentication
+- API connectivity
+- Proxy behaviour
+- Endpoint configuration
+
+No SSD data is used.
+
+---
+
+## Stage 3 – SSD Data Validation
+
+Disable test record mode:
+
+```powershell
+.\api_payload_sender.ps1 `
+    -UseTestRecord:$false `
+    -Phase full
+```
+
+Validate:
+
+- Records are loaded from staging
+- Statuses update correctly
+- Responses are recorded
+
+Use the DfE test endpoint during this stage.
+
+---
+
+## Stage 4 – Delta Validation
+
+Test delta generation:
+
+```powershell
+.\api_payload_sender.ps1 `
+    -UseTestRecord:$false `
+    -Phase deltas
+```
+
+Validate:
+
+- partial_json_payload generation
+- previous_json_payload comparisons
+- successful delta submissions
+
+---
+
+## Stage 5 – Production Operation
+
+Move to:
+
+- Production API endpoint
+- Production staging table
+
+Only after local testing and sign-off are complete.
+
+---
+
+# Running the Script
+
+Typical examples:
+
+## Internal Validation
+
+```powershell
+.\api_payload_sender.ps1 `
+    -UseTestRecord `
+    -InternalTest
+```
+
+## Full Payload Submission
+
+```powershell
+.\api_payload_sender.ps1 `
+    -Phase full `
+    -UseTestRecord:$false
+```
+
+## Delta Submission
+
+```powershell
+.\api_payload_sender.ps1 `
+    -Phase deltas `
+    -UseTestRecord:$false
+```
+
+## SQL Authentication
+
+```powershell
+.\api_payload_sender.ps1 `
+    -Phase full `
+    -UseIntegratedSecurityDbConnection:$false `
+    -DbUser my_user `
+    -DbPassword my_password
+```
+
+---
+
+# Scheduling
+
+The sender can be scheduled once SSD refresh processes and staging table population processes have been agreed locally.
+
+The API sender should normally execute after:
+
+1. SSD refresh process completes.
+2. API staging generation completes.
+3. Payload validation checks complete.
+
+---
+
+## Option A – SQL Server Agent
+
+Suitable when the sender is hosted on a SQL Server environment.
+
+Recommended configuration:
+
+- PowerShell job step
+- Service account execution
+- Failure notifications enabled
+- Output logging enabled
+
+Example:
+
+```powershell
+powershell.exe -ExecutionPolicy Bypass -File C:\Scripts\api_payload_sender.ps1
+```
+
+---
+
+## Option B – Windows Task Scheduler
+
+Recommended configuration:
+
+### Program
+
+```text
+powershell.exe
+```
+
+### Arguments
+
+```text
+-NoProfile -ExecutionPolicy Bypass -File "C:\Scripts\api_payload_sender.ps1"
+```
+
+### Run As
+
+Dedicated service account with:
+
+- Database access
+- Network access
+- API access
+
+### Suggested Settings
+
+| Setting | Recommendation |
+|----------|----------|
+| Retry Count | 3 |
+| Retry Interval | 10 minutes |
+| Maximum Runtime | 2 hours |
+| Trigger | Overnight refresh window |
+
+---
+
+# Logging
+
+The sender writes diagnostic information directly to the console.
+
+For operational deployments, logging should be retained.
+
+## Transcript Logging
+
+```powershell
+Start-Transcript `
+    -Path "C:\logs\csc_api\$(Get-Date -Format yyyy-MM-dd_HHmm).log"
+
 .\api_payload_sender.ps1
-```
 
-
-Check:
-- console/log output
-- changes to `submission_status` and `row_state` in staging table
-- when `testingMode = $true`, **no external** submission occurs but table shold still update(for some flags)
-
----
-
-## Switch to Live
-
-Set:
-```powershell
-$testingMode = $false
-```
-Re-run the script. Confirm that eligible records are submitted and record level statuses in the staging table change to `sent` (on success) or `error` (after retries). You should also see that both the row_status, submission_status and the reponse field have been updated. 
-
----
-
-## Scheduling (SQL Server Agent or Task Scheduler)
-
-Fully implemented scheduling will only be in place once the refresh mechanisms are agreed and in place for the SSD data to be refreshed. SSD data is by default in static tables, and as such needs it's own refresh policy/workflow to be set up|included. 
-
-### Option A – SQL Server Agent (on DB servers)
-
-- Create a **PowerShell Job Step** invoking your `.ps1` with a service account.
-- Configure schedule (e.g., daily at 02:00) and notifications on failure.
-- Store logs to a shared drive accessible to support.
-
-### Option B – Windows Task Scheduler
-
-- **Action:** `powershell.exe`
-- **Arguments:** `-ExecutionPolicy Bypass -File "C:\path\api_payload_sender.ps1"`
-- **Start in:** working folder containing any local config
-- **Triggers:** Overnight window
-- **Run as:** Service account with DB/API access
-- **Retries:** 3 attempts, 10 minutes apart
-- **Stop if running longer than:** 2 hours
-
----
-
-## Logging
-
-Add transcript/log redirection to your command line or script:
-
-```powershell
-Start-Transcript -Path "C:\logs\csc_api_pipeline\$(Get-Date -Format yyyy-MM-dd_HHmm).log"
-# ... script body ...
 Stop-Transcript
 ```
 
-Or use:
+## Output Redirection
+
 ```powershell
-.\api_payload_sender.ps1 *>> "C:\logs\csc_api_pipeline\$(Get-Date -Format yyyy-MM-dd).log"
+.\api_payload_sender.ps1 *>> `
+"C:\logs\csc*api\$(Get-Date -Format yyyy-MM-dd*.log"
 ```
 
 ---
 
-## Troubleshooting
+# Troubles*ooting
 
-| Symptom | Likely Cause | Fix |
-|---|---|---|
-| `Invoke-Sqlcmd` not found | SqlServer module missing | `Install-Module SqlServer` |
-| Auth/token errors | Wrong client secret/scope or clock skew | Verify values, NTP/time sync |
-| No updates in staging | Filter/WHERE or flags not set | Seed test rows; check `row_state`/`submission_status` |
-| Script blocked | Execution policy | Use `-ExecutionPolicy Bypass` for the scheduled action |
+| Symptom | Likely Cause |*Resolution |
+|----------*----------|----------|
+| OAuth*failure | Invalid OAuth*configuration | Verify client_id,*client_secret, scope and token end*oint*|
+| HTTP 401 | Invalid or expired *oken | Verify OAuth credentials |
+* HTTP 403 | Access denied or proxy*restrictions | Check endpoint perm*ssions and proxy configuration |
+|*HTTP 407 | Proxy authentication fa*lure | Use ProxyUseDefaultCredenti*ls or ProxyCredential |
+| No recor*s processed | No pending records a*ailable*| Check submission_status values |*| Database*login failure | Authentication or *ermissions issue | Verify SQL acce*s and connection settings*|
+| Language mode error | PowerShe*l constrained | Contact local secu*ity team |
+| Script blocked | Exec*tion policy restriction | Use Exec*tionPolicy Bypass |
 
 ---
 
-## Operational Notes
+# Perfor*ance Monitoring
 
-- PowerShell flow is simpler than the Py approach, but less feature‑rich and cannot handle the needed partial/delta logic
-- For Phase 2, plan to migrate to **Python** for robust change‑detection and diagnostics
+The sender report*:
+
+- Total records processed
+- Bat*h progress
+- Partial payload*generation time
+- Database write t*me
+- Total execution time
+
+These*values can be useful when*investigating:
+
+- Proxy latency
+- *PI*throttling
+- SQL performance issue*
+- Batch sizing*decisions
+
+---
+
+# Operational Supp*rt Information
+
+When raising suppo*t requests include:
+
+- Script vers*on
+- Runtime parameters used
+- Aut*entication method
+- Proxy configur*tion method
+- Error messages
+- Rel*vant log output
+- Whether full or *elta mode was being used
+
+This sig*ificantly reduces investigation an* support time.
